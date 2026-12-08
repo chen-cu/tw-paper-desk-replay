@@ -125,7 +125,7 @@ function makeSteamTexture() {
   return new THREE.CanvasTexture(c);
 }
 
-function drawLeftScreen(ctx, W, H, data, phase = 'close', todayProgress = 1.0, highlightAlpha = 0.0, showSignal = false) {
+function drawLeftScreen(ctx, W, H, data, phase = 'close', highlightAlpha = 0.0, showSignal = false) {
   ctx.fillStyle = '#131518';
   ctx.fillRect(0, 0, W, H);
 
@@ -145,6 +145,8 @@ function drawLeftScreen(ctx, W, H, data, phase = 'close', todayProgress = 1.0, h
   const histCandles = mdate ? allCandles.filter((b) => String(b.time || '') < mdate) : allCandles.slice(0, -1);
   const todayCandle = mdate ? allCandles.find((b) => String(b.time || '') === mdate) : allCandles[allCandles.length - 1];
   const isPremarket = phase === 'premarket';
+  const isOpenOrIntraday = phase === 'open' || phase === 'intraday';
+  const isClosed = phase === 'close';
 
   // Header
   ctx.fillStyle = '#ECECED';
@@ -154,37 +156,52 @@ function drawLeftScreen(ctx, W, H, data, phase = 'close', todayProgress = 1.0, h
   const prevPx = st.prev_close != null
     ? Number(st.prev_close)
     : (histCandles.length ? Number(histCandles[histCandles.length - 1].close) : null);
-  const snapPx = st.price != null ? Number(st.price) : (todayCandle ? Number(todayCandle.close) : prevPx);
-  const chg = Number(st.change_pct || 0);
+  const openPx = st.open != null
+    ? Number(st.open)
+    : (todayCandle && todayCandle.open != null ? Number(todayCandle.open) : prevPx);
+  const closePx = st.price != null ? Number(st.price) : (todayCandle ? Number(todayCandle.close) : prevPx);
+  const closeChg = Number(st.change_pct || 0);
 
-  // Strictly use previous close at 08:30 pre-market; snapshot price from 09:00 onward
+  // Strictly prevent closing price leakage before 13:30 close:
+  // 08:30 -> prev_close + 盤前; 09:00/11:00 -> real open price + 開盤/盤中; 13:30+ -> real close price
   let pxVal = prevPx;
   let rightStatus = '盤前';
   let pxColor = '#A0A4AB';
-  if (!isPremarket && snapPx != null) {
-    pxVal = snapPx;
-    rightStatus = `${chg > 0 ? '+' : ''}${chg.toFixed(2)}%`;
-    pxColor = chg > 0 ? '#D9534F' : chg < 0 ? '#3FA37A' : '#A0A4AB';
+  let dispChg = 0;
+  if (isOpenOrIntraday && openPx != null) {
+    pxVal = openPx;
+    dispChg = prevPx ? ((openPx - prevPx) / prevPx) * 100 : 0;
+    const tag = phase === 'open' ? '開盤' : '盤中';
+    rightStatus = `${tag} ${dispChg > 0 ? '+' : ''}${dispChg.toFixed(2)}%`;
+    pxColor = dispChg > 0 ? '#D9534F' : dispChg < 0 ? '#3FA37A' : '#A0A4AB';
+  } else if (isClosed && closePx != null) {
+    pxVal = closePx;
+    dispChg = closeChg;
+    rightStatus = `${closeChg > 0 ? '+' : ''}${closeChg.toFixed(2)}%`;
+    pxColor = closeChg > 0 ? '#D9534F' : closeChg < 0 ? '#3FA37A' : '#A0A4AB';
   }
   const pxTxt = pxVal != null ? pxVal.toFixed(2) : '—';
 
   ctx.fillStyle = pxColor;
-  ctx.font = '700 23px "JetBrains Mono", monospace';
-  ctx.fillText(`${pxTxt}  ${rightStatus}`, 262, 42);
+  ctx.font = '700 22px "JetBrains Mono", monospace';
+  ctx.fillText(`${pxTxt}  ${rightStatus}`, 252, 42);
 
   ctx.fillStyle = '#7C8088';
   ctx.font = '500 14px "JetBrains Mono", monospace';
   ctx.fillText(mdate, W - 126, 40);
 
-  // Monotonic chronological candles: 08:30 shows strictly historical (< mdate); 09:00+ reveals today's bar
-  const visibleCandles = isPremarket ? histCandles : allCandles;
+  // Monotonic chronological candles (no fake linear interpolation of OHLC toward future close):
+  // 08:30 -> historical (< mdate); 09:00/11:00 -> historical + today's real open marker; 13:30+ -> full daily OHLC
   if (allCandles.length >= 1) {
-    // Scale Y-axis strictly from visible candles so pre-market never leaks today's future range
-    const scaleSource = visibleCandles.length ? visibleCandles : allCandles;
+    const scaleSource = isClosed ? allCandles : (histCandles.length ? histCandles : allCandles);
     let lo = Infinity, hi = -Infinity;
     for (const b of scaleSource) {
       if (b.low < lo) lo = b.low;
       if (b.high > hi) hi = b.high;
+    }
+    if (isOpenOrIntraday && openPx != null) {
+      if (openPx < lo) lo = openPx;
+      if (openPx > hi) hi = openPx;
     }
     if (st.ma20 != null) {
       const m = Number(st.ma20);
@@ -241,15 +258,33 @@ function drawLeftScreen(ctx, W, H, data, phase = 'close', todayProgress = 1.0, h
       ctx.fillRect(cx - barW / 2, yTop, barW, Math.max(2, yBot - yTop));
     }
 
-    // Draw today's bar ONLY from 09:00 onward, monotonically expanding from its real open
-    if (!isPremarket && todayCandle) {
-      const p = Math.max(0.08, Math.min(1.0, todayProgress));
+    // 09:00 / 11:00 -> real open-price tick marker only (never leaks or fakes intraday close)
+    if (isOpenOrIntraday && openPx != null) {
+      const idx = histCandles.length;
+      const cx = plotX + idx * stepX + stepX * 0.5;
+      const oy = yOf(openPx);
+      const col = dispChg > 0 ? '#D9534F' : dispChg < 0 ? '#3FA37A' : '#C9A962';
+      ctx.fillStyle = col;
+      ctx.fillRect(cx - barW / 2, oy - 1.5, barW, 3);
+      if (highlightAlpha > 0.02) {
+        ctx.save();
+        ctx.strokeStyle = `rgba(201,169,98,${0.6 * highlightAlpha})`;
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.arc(cx, oy, 8 + (1 - highlightAlpha) * 6, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+
+    // 13:30 / 16:30 -> full daily OHLC candle revealed after market close
+    if (isClosed && todayCandle) {
       const idx = histCandles.length;
       const cx = plotX + idx * stepX + stepX * 0.5;
       const o = Number(todayCandle.open);
-      const cVal = o + (Number(todayCandle.close) - o) * p;
-      const hVal = o + (Number(todayCandle.high) - o) * p;
-      const lVal = o + (Number(todayCandle.low) - o) * p;
+      const cVal = Number(todayCandle.close);
+      const hVal = Number(todayCandle.high);
+      const lVal = Number(todayCandle.low);
       const isUp = cVal >= o;
       const col = isUp ? '#D9534F' : '#3FA37A';
 
@@ -264,24 +299,14 @@ function drawLeftScreen(ctx, W, H, data, phase = 'close', todayProgress = 1.0, h
       const yTop = yOf(Math.max(o, cVal));
       const yBot = yOf(Math.min(o, cVal));
       ctx.fillRect(cx - barW / 2, yTop, barW, Math.max(2, yBot - yTop));
-
-      if (highlightAlpha > 0.02) {
-        ctx.save();
-        ctx.strokeStyle = isUp ? `rgba(217,83,79,${0.55 * highlightAlpha})` : `rgba(63,163,122,${0.55 * highlightAlpha})`;
-        ctx.lineWidth = 1.5;
-        ctx.beginPath();
-        ctx.arc(cx, yOf(cVal), 10 + (1 - highlightAlpha) * 6, 0, Math.PI * 2);
-        ctx.stroke();
-        ctx.restore();
-      }
     }
 
     // Current price tag on right scale
     if (pxVal != null) {
       const py = Math.max(plotY + 10, Math.min(plotY + plotH - 10, yOf(pxVal)));
-      ctx.fillStyle = isPremarket ? 'rgba(160,164,171,0.18)' : (chg >= 0 ? 'rgba(217,83,79,0.22)' : 'rgba(63,163,122,0.22)');
+      ctx.fillStyle = isPremarket ? 'rgba(160,164,171,0.18)' : (dispChg >= 0 ? 'rgba(217,83,79,0.22)' : 'rgba(63,163,122,0.22)');
       ctx.fillRect(W - 78, py - 10, 68, 20);
-      ctx.fillStyle = isPremarket ? '#C8CCD2' : (chg >= 0 ? '#E87370' : '#57C496');
+      ctx.fillStyle = isPremarket ? '#C8CCD2' : (dispChg >= 0 ? '#E87370' : '#57C496');
       ctx.font = '700 13px "JetBrains Mono", monospace';
       ctx.fillText(pxVal.toFixed(2), W - 74, py + 5);
     }
@@ -427,11 +452,17 @@ function drawRightScreen(ctx, W, H, data, settleProgress = 1.0, badgeHighlight =
     ctx.beginPath(); ctx.arc(tipX, tipY, 4.5, 0, Math.PI * 2); ctx.fill();
   }
 
-  // Footer info
+  // Footer info: strictly prevent leaking today's final cash/position before 16:30 settlement
   ctx.fillStyle = '#8B8F96';
   ctx.font = '500 14px "Noto Sans TC", sans-serif';
-  const footExtra = (isSettled && ev.order_summary) ? `   ｜   ${ev.order_summary}` : '';
-  ctx.fillText(`現金 NT$ ${Number(eq.available_cash || 0).toLocaleString('en-US')}   ｜   ${eq.position_text || '空手'}${footExtra}`, 32, H - 22);
+  if (isSettled) {
+    const footExtra = ev.order_summary ? `   ｜   ${ev.order_summary}` : '';
+    ctx.fillText(`現金 NT$ ${Number(eq.available_cash || 0).toLocaleString('en-US')}   ｜   ${eq.position_text || '空手'}${footExtra}`, 32, H - 22);
+  } else if (eq.prev_available_cash != null && eq.prev_position_text) {
+    ctx.fillText(`前日現金 NT$ ${Number(eq.prev_available_cash).toLocaleString('en-US')}   ｜   前日狀態：${eq.prev_position_text}`, 32, H - 22);
+  } else {
+    ctx.fillText('盤後結算後更新當日現金與持倉', 32, H - 22);
+  }
 }
 
 function drawNotebookTexture(data) {
@@ -871,7 +902,7 @@ export function initDeskReplay(containerEl, dayData, hooks = {}) {
   addContactShadow(0.52, 0.21, 0.18, 0.759, 0.14, 0.45);
 
   // Initial screen render (08:30 pre-market: historical candles only, prior-day settled equity)
-  drawLeftScreen(leftCtx, 640, 400, dayData, 'premarket', 0.0, 0.0, false); leftTex.needsUpdate = true;
+  drawLeftScreen(leftCtx, 640, 400, dayData, 'premarket', 0.0, false); leftTex.needsUpdate = true;
   drawRightScreen(rightCtx, 640, 400, dayData, 0.0, 0.0); rightTex.needsUpdate = true;
 
   // 5-Step Cinematic Camera Choreography (varied durations, dwell times, and curved arc offsets)
@@ -943,10 +974,10 @@ export function initDeskReplay(containerEl, dayData, hooks = {}) {
   }
 
   function renderInstantStepScreens(stepIdx) {
-    const isPre = stepIdx === 0;
+    const phase = stepIdx === 0 ? 'premarket' : stepIdx === 1 ? 'open' : stepIdx === 2 ? 'intraday' : 'close';
     const showSig = stepIdx >= 2;
     const settleP = stepIdx === 4 ? 1.0 : 0.0;
-    drawLeftScreen(leftCtx, 640, 400, dayData, isPre ? 'premarket' : 'close', isPre ? 0.0 : 1.0, 0.0, showSig);
+    drawLeftScreen(leftCtx, 640, 400, dayData, phase, 0.0, showSig);
     leftTex.needsUpdate = true;
     drawRightScreen(rightCtx, 640, 400, dayData, settleP, stepIdx === 4 ? 0.5 : 0.0);
     rightTex.needsUpdate = true;
@@ -1075,30 +1106,34 @@ export function initDeskReplay(containerEl, dayData, hooks = {}) {
         );
       }
 
-      // 3. Monotonic Event-Driven Screen Animations (Real Data Only, Forward-Only)
+      // 3. Monotonic Event-Driven Screen Animations (Real Data Only, Zero Future Leakage)
       if (curStep === 0) {
         const key = '0:pre';
         if (key !== lastLeftKey) {
           lastLeftKey = key;
-          drawLeftScreen(leftCtx, 640, 400, dayData, 'premarket', 0.0, 0.0, false);
+          drawLeftScreen(leftCtx, 640, 400, dayData, 'premarket', 0.0, false);
           leftTex.needsUpdate = true;
         }
       } else if (curStep === 1) {
-        const rawKp = EASE_OUT(Math.min(1, simElapsed / 2.2));
-        const kp = rawKp >= 0.99 ? 1.0 : rawKp;
-        const pulse = kp < 1.0 ? 0.85 : Math.max(0, 1 - (simElapsed - 2.2) * 0.9);
-        const key = `1:${kp.toFixed(2)}:${pulse.toFixed(2)}`;
+        const pulse = Math.max(0, 1 - simElapsed * 0.65);
+        const key = `1:${pulse.toFixed(2)}`;
         if (key !== lastLeftKey) {
           lastLeftKey = key;
-          drawLeftScreen(leftCtx, 640, 400, dayData, 'open', kp, pulse, false);
+          drawLeftScreen(leftCtx, 640, 400, dayData, 'open', pulse, false);
+          leftTex.needsUpdate = true;
+        }
+      } else if (curStep === 2) {
+        const key = '2:intra';
+        if (key !== lastLeftKey) {
+          lastLeftKey = key;
+          drawLeftScreen(leftCtx, 640, 400, dayData, 'intraday', 0.0, true);
           leftTex.needsUpdate = true;
         }
       } else {
-        const showSig = curStep >= 2;
-        const key = `s:${showSig ? 1 : 0}`;
+        const key = '3:close';
         if (key !== lastLeftKey) {
           lastLeftKey = key;
-          drawLeftScreen(leftCtx, 640, 400, dayData, 'close', 1.0, 0.0, showSig);
+          drawLeftScreen(leftCtx, 640, 400, dayData, 'close', 0.0, true);
           leftTex.needsUpdate = true;
         }
       }
