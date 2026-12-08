@@ -125,7 +125,7 @@ function makeSteamTexture() {
   return new THREE.CanvasTexture(c);
 }
 
-function drawLeftScreen(ctx, W, H, data, progress = 1.0, highlightAlpha = 0.0, showSignal = false) {
+function drawLeftScreen(ctx, W, H, data, phase = 'close', todayProgress = 1.0, highlightAlpha = 0.0, showSignal = false) {
   ctx.fillStyle = '#131518';
   ctx.fillRect(0, 0, W, H);
 
@@ -139,41 +139,64 @@ function drawLeftScreen(ctx, W, H, data, progress = 1.0, highlightAlpha = 0.0, s
 
   const st = data.left_screen || {};
   const ev = data.events || {};
-  const candles = st.candles || [];
-  const exactPos = Math.max(1, candles.length * progress);
-  const visibleCount = Math.min(candles.length, Math.max(1, Math.ceil(exactPos)));
-  const slice = candles.slice(0, visibleCount);
+  const mdate = String(data.date || '');
+  // Defensive truncation: strictly never display candles after selected date
+  const allCandles = (st.candles || []).filter((b) => !mdate || String(b.time || '') <= mdate);
+  const histCandles = mdate ? allCandles.filter((b) => String(b.time || '') < mdate) : allCandles.slice(0, -1);
+  const todayCandle = mdate ? allCandles.find((b) => String(b.time || '') === mdate) : allCandles[allCandles.length - 1];
+  const isPremarket = phase === 'premarket';
 
   // Header
   ctx.fillStyle = '#ECECED';
   ctx.font = '700 25px "Noto Sans TC", sans-serif';
   ctx.fillText(`${st.code || '0050'} ${st.name || ''}`, 28, 42);
 
-  const last = slice[slice.length - 1] || {};
+  const prevPx = st.prev_close != null
+    ? Number(st.prev_close)
+    : (histCandles.length ? Number(histCandles[histCandles.length - 1].close) : null);
+  const snapPx = st.price != null ? Number(st.price) : (todayCandle ? Number(todayCandle.close) : prevPx);
   const chg = Number(st.change_pct || 0);
-  const pxVal = last.close != null ? Number(last.close) : (st.price != null ? Number(st.price) : null);
-  const pxTxt = pxVal != null ? pxVal.toFixed(2) : '—';
-  const chgTxt = `${chg > 0 ? '+' : ''}${chg.toFixed(2)}%`;
 
-  ctx.fillStyle = chg > 0 ? '#D9534F' : chg < 0 ? '#3FA37A' : '#A0A4AB';
+  // Strictly use previous close at 08:30 pre-market; snapshot price from 09:00 onward
+  let pxVal = prevPx;
+  let rightStatus = '盤前';
+  let pxColor = '#A0A4AB';
+  if (!isPremarket && snapPx != null) {
+    pxVal = snapPx;
+    rightStatus = `${chg > 0 ? '+' : ''}${chg.toFixed(2)}%`;
+    pxColor = chg > 0 ? '#D9534F' : chg < 0 ? '#3FA37A' : '#A0A4AB';
+  }
+  const pxTxt = pxVal != null ? pxVal.toFixed(2) : '—';
+
+  ctx.fillStyle = pxColor;
   ctx.font = '700 23px "JetBrains Mono", monospace';
-  ctx.fillText(`${pxTxt}  ${chgTxt}`, 262, 42);
+  ctx.fillText(`${pxTxt}  ${rightStatus}`, 262, 42);
 
   ctx.fillStyle = '#7C8088';
   ctx.font = '500 14px "JetBrains Mono", monospace';
-  ctx.fillText(data.date || '', W - 126, 40);
+  ctx.fillText(mdate, W - 126, 40);
 
-  if (candles.length >= 2) {
+  // Monotonic chronological candles: 08:30 shows strictly historical (< mdate); 09:00+ reveals today's bar
+  const visibleCandles = isPremarket ? histCandles : allCandles;
+  if (allCandles.length >= 1) {
+    // Scale Y-axis strictly from visible candles so pre-market never leaks today's future range
+    const scaleSource = visibleCandles.length ? visibleCandles : allCandles;
     let lo = Infinity, hi = -Infinity;
-    for (const b of candles) {
+    for (const b of scaleSource) {
       if (b.low < lo) lo = b.low;
       if (b.high > hi) hi = b.high;
     }
-    const pad = (hi - lo) * 0.13 || 1;
+    if (st.ma20 != null) {
+      const m = Number(st.ma20);
+      if (m < lo) lo = m;
+      if (m > hi) hi = m;
+    }
+    const pad = (hi - lo) * 0.14 || 1;
     lo -= pad; hi += pad;
 
     const plotX = 32, plotY = 74, plotW = W - 114, plotH = H - 122;
-    const stepX = plotW / Math.max(1, candles.length);
+    const totalSlots = Math.max(2, allCandles.length);
+    const stepX = plotW / totalSlots;
     const barW = Math.max(3, Math.min(11, stepX * 0.62));
     const yOf = (v) => plotY + plotH * (1 - (v - lo) / (hi - lo));
 
@@ -194,23 +217,20 @@ function drawLeftScreen(ctx, W, H, data, progress = 1.0, highlightAlpha = 0.0, s
       ctx.beginPath(); ctx.moveTo(plotX, my); ctx.lineTo(plotX + plotW, my); ctx.stroke();
       ctx.setLineDash([]);
 
-      // MA20 subtle label
       ctx.fillStyle = 'rgba(201,169,98,0.82)';
       ctx.font = '500 12px "JetBrains Mono", monospace';
       ctx.fillText(`MA20 ${Number(st.ma20).toFixed(2)}`, plotX + 4, Math.max(plotY + 14, my - 6));
     }
 
-    // Draw candles chronologically
-    for (let i = 0; i < slice.length; i++) {
-      const b = slice[i];
+    // Draw historical bars (always stable, never erased or redrawn from scratch)
+    for (let i = 0; i < histCandles.length; i++) {
+      const b = histCandles[i];
       const cx = plotX + i * stepX + stepX * 0.5;
       const isUp = b.close >= b.open;
       const col = isUp ? '#D9534F' : '#3FA37A';
-      const isNewest = i === slice.length - 1;
-
       ctx.strokeStyle = col;
       ctx.fillStyle = col;
-      ctx.lineWidth = isNewest ? 2.0 : 1.5;
+      ctx.lineWidth = 1.5;
       ctx.beginPath();
       ctx.moveTo(cx, yOf(b.high));
       ctx.lineTo(cx, yOf(b.low));
@@ -219,14 +239,38 @@ function drawLeftScreen(ctx, W, H, data, progress = 1.0, highlightAlpha = 0.0, s
       const yTop = yOf(Math.max(b.open, b.close));
       const yBot = yOf(Math.min(b.open, b.close));
       ctx.fillRect(cx - barW / 2, yTop, barW, Math.max(2, yBot - yTop));
+    }
 
-      // Subtle live-bar visual emphasis on the latest candle
-      if (isNewest && highlightAlpha > 0.02) {
+    // Draw today's bar ONLY from 09:00 onward, monotonically expanding from its real open
+    if (!isPremarket && todayCandle) {
+      const p = Math.max(0.08, Math.min(1.0, todayProgress));
+      const idx = histCandles.length;
+      const cx = plotX + idx * stepX + stepX * 0.5;
+      const o = Number(todayCandle.open);
+      const cVal = o + (Number(todayCandle.close) - o) * p;
+      const hVal = o + (Number(todayCandle.high) - o) * p;
+      const lVal = o + (Number(todayCandle.low) - o) * p;
+      const isUp = cVal >= o;
+      const col = isUp ? '#D9534F' : '#3FA37A';
+
+      ctx.strokeStyle = col;
+      ctx.fillStyle = col;
+      ctx.lineWidth = 2.0;
+      ctx.beginPath();
+      ctx.moveTo(cx, yOf(hVal));
+      ctx.lineTo(cx, yOf(lVal));
+      ctx.stroke();
+
+      const yTop = yOf(Math.max(o, cVal));
+      const yBot = yOf(Math.min(o, cVal));
+      ctx.fillRect(cx - barW / 2, yTop, barW, Math.max(2, yBot - yTop));
+
+      if (highlightAlpha > 0.02) {
         ctx.save();
         ctx.strokeStyle = isUp ? `rgba(217,83,79,${0.55 * highlightAlpha})` : `rgba(63,163,122,${0.55 * highlightAlpha})`;
         ctx.lineWidth = 1.5;
         ctx.beginPath();
-        ctx.arc(cx, yOf(b.close), 10 + (1 - highlightAlpha) * 6, 0, Math.PI * 2);
+        ctx.arc(cx, yOf(cVal), 10 + (1 - highlightAlpha) * 6, 0, Math.PI * 2);
         ctx.stroke();
         ctx.restore();
       }
@@ -235,15 +279,15 @@ function drawLeftScreen(ctx, W, H, data, progress = 1.0, highlightAlpha = 0.0, s
     // Current price tag on right scale
     if (pxVal != null) {
       const py = Math.max(plotY + 10, Math.min(plotY + plotH - 10, yOf(pxVal)));
-      ctx.fillStyle = chg >= 0 ? 'rgba(217,83,79,0.22)' : 'rgba(63,163,122,0.22)';
+      ctx.fillStyle = isPremarket ? 'rgba(160,164,171,0.18)' : (chg >= 0 ? 'rgba(217,83,79,0.22)' : 'rgba(63,163,122,0.22)');
       ctx.fillRect(W - 78, py - 10, 68, 20);
-      ctx.fillStyle = chg >= 0 ? '#E87370' : '#57C496';
+      ctx.fillStyle = isPremarket ? '#C8CCD2' : (chg >= 0 ? '#E87370' : '#57C496');
       ctx.font = '700 13px "JetBrains Mono", monospace';
       ctx.fillText(pxVal.toFixed(2), W - 74, py + 5);
     }
   }
 
-  // Bottom real-event / signal strip (100% factual from snapshot)
+  // Bottom real-event / signal strip (100% factual from snapshot, shown only at 11:00+)
   if (showSignal && ev.key_signal) {
     ctx.fillStyle = 'rgba(201,169,98,0.12)';
     ctx.fillRect(28, H - 38, W - 56, 24);
@@ -253,24 +297,32 @@ function drawLeftScreen(ctx, W, H, data, progress = 1.0, highlightAlpha = 0.0, s
   }
 }
 
-function drawRightScreen(ctx, W, H, data, progress = 1.0, badgeHighlight = 0.0) {
+function drawRightScreen(ctx, W, H, data, settleProgress = 1.0, badgeHighlight = 0.0) {
   ctx.fillStyle = '#131518';
   ctx.fillRect(0, 0, W, H);
 
+  const mdate = String(data.date || '');
   const eq = data.equity || {};
   const ev = data.events || {};
   const initCap = Number(eq.initial_capital || 5000);
+  const prevEq = eq.prev_equity != null ? Number(eq.prev_equity) : initCap;
+  const prevRet = eq.prev_return_pct != null ? Number(eq.prev_return_pct) : 0;
   const curEq = Number(eq.total_equity || initCap);
-  const dispEq = Math.round(initCap + (curEq - initCap) * progress);
-  const retPct = Number(eq.total_return_pct || 0) * progress;
+  const curRet = Number(eq.total_return_pct || 0);
+  const sp = Math.max(0, Math.min(1, settleProgress));
+
+  // Monotonic progression: before 16:30 (sp=0) shows prior settled equity; 16:30 rolls prev -> today
+  const dispEq = Math.round(prevEq + (curEq - prevEq) * sp);
+  const retPct = prevRet + (curRet - prevRet) * sp;
   const vs0050 = eq.vs_0050_pct != null ? Number(eq.vs_0050_pct) : null;
+  const isSettled = sp > 0.01;
 
   ctx.fillStyle = '#7C8088';
   ctx.font = '500 17px "Noto Sans TC", sans-serif';
-  ctx.fillText('帳戶淨值', 32, 40);
+  ctx.fillText(isSettled ? '帳戶淨值' : '前日結算淨值', 32, 40);
 
-  // Real trading status pill top-right (never fabricated)
-  const badgeTxt = ev.status_badge || (eq.position_text || '空手觀望');
+  // Real trading status pill top-right
+  const badgeTxt = isSettled ? (ev.status_badge || (eq.position_text || '空手觀望')) : '待盤後結算';
   ctx.font = '600 13px "Noto Sans TC", sans-serif';
   const tw = ctx.measureText(badgeTxt).width;
   const bx = W - tw - 54;
@@ -294,14 +346,15 @@ function drawRightScreen(ctx, W, H, data, progress = 1.0, badgeHighlight = 0.0) 
   ctx.font = '700 20px "JetBrains Mono", monospace';
   ctx.fillText(`${retPct >= 0 ? '+' : ''}${retPct.toFixed(2)}%`, 32, 128);
 
-  if (vs0050 !== null) {
+  if (vs0050 !== null && isSettled) {
     ctx.fillStyle = '#B4B7BC';
     ctx.font = '500 17px "Noto Sans TC", sans-serif';
     ctx.fillText(`對照 0050：${vs0050 >= 0 ? '+' : ''}${vs0050.toFixed(2)}%`, 155, 128);
   }
 
-  // Dual line chart (Paper vs 0050) with smooth fractional drawing
-  const series = data.equity_series || [];
+  // Dual line chart (Paper vs 0050) — strictly truncated to <= mdate and extended monotonically at 16:30
+  const series = (data.equity_series || []).filter((p) => !mdate || String(p.date || '') <= mdate);
+  const histLen = mdate ? series.filter((p) => String(p.date || '') < mdate).length : Math.max(0, series.length - 1);
   if (series.length >= 2) {
     const plotX = 48, plotY = 158, plotW = W - 82, plotH = H - 208;
     const vals = [0];
@@ -321,25 +374,34 @@ function drawRightScreen(ctx, W, H, data, progress = 1.0, badgeHighlight = 0.0) 
     const zy = yOf(0);
     ctx.beginPath(); ctx.moveTo(plotX, zy); ctx.lineTo(plotX + plotW, zy); ctx.stroke();
 
-    // 0050 benchmark dashed
+    // Monotonic endpoint index: before 16:30 ends at histLen-1; 16:30 smoothly extends to series.length-1
+    const baseEnd = Math.max(0, Math.min(series.length - 1, histLen > 0 ? histLen - 1 : 0));
+    const targetEnd = series.length - 1;
+    const curEnd = baseEnd + (targetEnd - baseEnd) * sp;
+    const whole = Math.floor(curEnd);
+    const frac = curEnd - whole;
+
+    // 0050 benchmark dashed up to curEnd
     ctx.strokeStyle = '#7C8088';
     ctx.lineWidth = 2;
     ctx.setLineDash([6, 5]);
     ctx.beginPath();
     let startedB = false;
-    series.forEach((p, i) => {
-      if (p.bench_ret == null) return;
+    for (let i = 0; i <= whole && i < series.length; i++) {
+      const p = series[i];
+      if (p.bench_ret == null) continue;
       const x = xOf(i), y = yOf(Number(p.bench_ret));
       if (!startedB) { ctx.moveTo(x, y); startedB = true; } else ctx.lineTo(x, y);
-    });
+    }
+    if (startedB && whole < series.length - 1 && frac > 0.001 && series[whole].bench_ret != null && series[whole + 1].bench_ret != null) {
+      const bx0 = xOf(whole), by0 = yOf(Number(series[whole].bench_ret));
+      const bx1 = xOf(whole + 1), by1 = yOf(Number(series[whole + 1].bench_ret));
+      ctx.lineTo(bx0 + (bx1 - bx0) * frac, by0 + (by1 - by0) * frac);
+    }
     ctx.stroke();
     ctx.setLineDash([]);
 
-    // Paper gold line with continuous fractional tip interpolation
-    const maxSeg = (series.length - 1) * Math.max(0, Math.min(1, progress));
-    const whole = Math.floor(maxSeg);
-    const frac = maxSeg - whole;
-
+    // Paper gold line monotonically extended to curEnd
     ctx.strokeStyle = '#C9A962';
     ctx.lineWidth = 3;
     ctx.beginPath();
@@ -359,7 +421,6 @@ function drawRightScreen(ctx, W, H, data, progress = 1.0, badgeHighlight = 0.0) 
     }
     ctx.stroke();
 
-    // Soft lead dot
     ctx.fillStyle = 'rgba(201,169,98,0.28)';
     ctx.beginPath(); ctx.arc(tipX, tipY, 9, 0, Math.PI * 2); ctx.fill();
     ctx.fillStyle = '#C9A962';
@@ -369,7 +430,7 @@ function drawRightScreen(ctx, W, H, data, progress = 1.0, badgeHighlight = 0.0) 
   // Footer info
   ctx.fillStyle = '#8B8F96';
   ctx.font = '500 14px "Noto Sans TC", sans-serif';
-  const footExtra = ev.order_summary ? `   ｜   ${ev.order_summary}` : '';
+  const footExtra = (isSettled && ev.order_summary) ? `   ｜   ${ev.order_summary}` : '';
   ctx.fillText(`現金 NT$ ${Number(eq.available_cash || 0).toLocaleString('en-US')}   ｜   ${eq.position_text || '空手'}${footExtra}`, 32, H - 22);
 }
 
@@ -417,7 +478,7 @@ function drawNotebookTexture(data) {
 }
 
 export function initDeskReplay(containerEl, dayData, hooks = {}) {
-  const reducedMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  let reducedMotion = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
   const isMobile = window.innerWidth <= 768;
 
   // Scene & Renderer
@@ -809,9 +870,9 @@ export function initDeskReplay(containerEl, dayData, hooks = {}) {
   scene.add(kb);
   addContactShadow(0.52, 0.21, 0.18, 0.759, 0.14, 0.45);
 
-  // Initial screen render
-  drawLeftScreen(leftCtx, 640, 400, dayData, 1.0, 0.0, false); leftTex.needsUpdate = true;
-  drawRightScreen(rightCtx, 640, 400, dayData, 1.0, 0.0); rightTex.needsUpdate = true;
+  // Initial screen render (08:30 pre-market: historical candles only, prior-day settled equity)
+  drawLeftScreen(leftCtx, 640, 400, dayData, 'premarket', 0.0, 0.0, false); leftTex.needsUpdate = true;
+  drawRightScreen(rightCtx, 640, 400, dayData, 0.0, 0.0); rightTex.needsUpdate = true;
 
   // 5-Step Cinematic Camera Choreography (varied durations, dwell times, and curved arc offsets)
   const CAM_PRESETS = [
@@ -827,24 +888,36 @@ export function initDeskReplay(containerEl, dayData, hooks = {}) {
     { pos: [0.24, 1.24, 1.02], target: [0.45, 1.15, -0.22], lamp: 1.9, scrEm: 0.98, spill: 1.12, moveDelay: 1.1, moveDur: 2.5, stepDur: 5.2, arcLift: 0.14, arcSide: 0.16 },
   ];
 
-  // Pre-allocated scratch vectors (zero per-frame GC allocations)
+  // Pre-allocated scratch vectors for synchronized Bezier camera & target paths
   const camFromPos = camera.position.clone();
   const camFromTgt = controls.target.clone();
   const camCtrlPos = new THREE.Vector3();
+  const camCtrlTgt = new THREE.Vector3();
   const camToPos = new THREE.Vector3();
   const camToTgt = new THREE.Vector3();
+  const manualSavedPos = camera.position.clone();
+  const manualSavedTgt = controls.target.clone();
 
-  let curStep = reducedMotion ? 4 : 0;
+  // Reduced-motion preserves current step (starts at 08:30, never forces jump to 16:30)
+  let curStep = 0;
   let playing = !reducedMotion;
   let speed = 1;
-  let stepElapsed = 0; // Accumulated in seconds via clamped delta-time
-  let totalTime = 0;
+  let simElapsed = 0; // Active step timeline clock (frozen when paused)
+  let ambTime = 0;    // Ambient clock for breathing & steam (strictly frozen when paused)
   let lampFrom = spot.intensity;
   let scrEmFrom = 0.72;
   let spillFrom = 0.56;
   let lastLeftKey = '';
   let lastRightKey = '';
-  let stepTransitionActive = !reducedMotion;
+  let jumpTransitionActive = false; // True ONLY during explicit user timeline click while paused
+  let resumeBlendFromManual = false;
+
+  controls.addEventListener('end', () => {
+    userDragging = false;
+    manualSavedPos.copy(camera.position);
+    manualSavedTgt.copy(controls.target);
+    resumeBlendFromManual = true;
+  });
 
   function applyLighting(lampVal, scrEmVal, spillVal, breathe = 1.0) {
     spot.intensity = lampVal;
@@ -856,27 +929,45 @@ export function initDeskReplay(containerEl, dayData, hooks = {}) {
     for (let i = 0; i < screenSpills.length; i++) screenSpills[i].intensity = spillVal * breathe;
   }
 
-  function computeArcControlPoint(from, to, lift, side, out) {
-    out.addVectors(from, to).multiplyScalar(0.5);
-    out.y += lift;
-    out.x += side;
-    // Keep camera control point safely above desk height & in front of monitors
-    if (out.y < 1.08) out.y = 1.08;
-    if (out.z < 0.72) out.z = 0.72;
-    return out;
+  function buildBezierPaths(fromPos, toPos, fromTgt, toTgt, lift, side) {
+    camCtrlPos.addVectors(fromPos, toPos).multiplyScalar(0.5);
+    camCtrlPos.y += lift;
+    camCtrlPos.x += side;
+    if (camCtrlPos.y < 1.08) camCtrlPos.y = 1.08;
+    if (camCtrlPos.z < 0.72) camCtrlPos.z = 0.72;
+
+    // Synchronized target Bezier control point (gentle arc matching camera motion)
+    camCtrlTgt.addVectors(fromTgt, toTgt).multiplyScalar(0.5);
+    camCtrlTgt.y += lift * 0.25;
+    camCtrlTgt.x += side * 0.25;
   }
 
-  function applyStep(idx, instant = false) {
+  function renderInstantStepScreens(stepIdx) {
+    const isPre = stepIdx === 0;
+    const showSig = stepIdx >= 2;
+    const settleP = stepIdx === 4 ? 1.0 : 0.0;
+    drawLeftScreen(leftCtx, 640, 400, dayData, isPre ? 'premarket' : 'close', isPre ? 0.0 : 1.0, 0.0, showSig);
+    leftTex.needsUpdate = true;
+    drawRightScreen(rightCtx, 640, 400, dayData, settleP, stepIdx === 4 ? 0.5 : 0.0);
+    rightTex.needsUpdate = true;
+    lastLeftKey = `inst:${stepIdx}`;
+    lastRightKey = `inst:${stepIdx}`;
+  }
+
+  function applyStep(idx, instant = false, fromUserJump = false) {
     curStep = Math.max(0, Math.min(4, idx));
-    stepElapsed = 0;
+    simElapsed = 0;
     manualHold = false;
-    stepTransitionActive = !instant;
+    resumeBlendFromManual = false;
+    const useInstant = instant || reducedMotion;
+    jumpTransitionActive = !useInstant && fromUserJump && !playing;
+
     camFromPos.copy(camera.position);
     camFromTgt.copy(controls.target);
     const p = CAM_PRESETS[curStep];
     camToPos.set(...p.pos);
     camToTgt.set(...p.target);
-    computeArcControlPoint(camFromPos, camToPos, p.arcLift, p.arcSide, camCtrlPos);
+    buildBezierPaths(camFromPos, camToPos, camFromTgt, camToTgt, p.arcLift, p.arcSide);
 
     lampFrom = spot.intensity;
     scrEmFrom = screenMats[0] ? screenMats[0].emissiveIntensity : 0.72;
@@ -884,13 +975,13 @@ export function initDeskReplay(containerEl, dayData, hooks = {}) {
     lastLeftKey = '';
     lastRightKey = '';
 
-    if (instant) {
+    if (useInstant) {
       camera.position.copy(camToPos);
       controls.target.copy(camToTgt);
       applyLighting(p.lamp, p.scrEm, p.spill, 1.0);
       flipPivot.rotation.z = curStep === 0 ? 0 : Math.PI;
-      drawLeftScreen(leftCtx, 640, 400, dayData, 1.0, 0.0, curStep >= 2); leftTex.needsUpdate = true;
-      drawRightScreen(rightCtx, 640, 400, dayData, 1.0, curStep === 4 ? 0.6 : 0.0); rightTex.needsUpdate = true;
+      renderInstantStepScreens(curStep);
+      for (let i = 0; i < steamWisps.length; i++) steamWisps[i].mat.opacity = 0.0;
     }
     if (hooks.onStep) hooks.onStep(curStep);
   }
@@ -900,12 +991,11 @@ export function initDeskReplay(containerEl, dayData, hooks = {}) {
     pages.material.map = drawNotebookTexture(dayData);
     pages.material.needsUpdate = true;
     lastLeftKey = ''; lastRightKey = '';
-    drawLeftScreen(leftCtx, 640, 400, dayData, 1.0, 0.0, false); leftTex.needsUpdate = true;
-    drawRightScreen(rightCtx, 640, 400, dayData, 1.0, 0.0); rightTex.needsUpdate = true;
-    applyStep(reducedMotion ? 4 : 0, reducedMotion);
+    // Keep current step when switching date under reduced-motion; otherwise restart from 08:30
+    applyStep(reducedMotion ? curStep : 0, reducedMotion, false);
   }
 
-  applyStep(curStep, reducedMotion);
+  applyStep(curStep, reducedMotion, false);
 
   // Resize handling (adaptive FOV on narrow portrait mobile screens)
   const onResize = () => {
@@ -920,7 +1010,7 @@ export function initDeskReplay(containerEl, dayData, hooks = {}) {
   onResize();
   window.addEventListener('resize', onResize);
 
-  // Delta-time Render Loop (consistent speed across 30/60/120Hz displays)
+  // Delta-time Render Loop (strictly frozen when paused)
   let rafId = 0;
   let lastNow = performance.now();
 
@@ -928,53 +1018,55 @@ export function initDeskReplay(containerEl, dayData, hooks = {}) {
     rafId = requestAnimationFrame(tick);
     const rawDt = Math.min(0.05, Math.max(0, (now - lastNow) / 1000));
     lastNow = now;
-    totalTime += rawDt;
 
     const preset = CAM_PRESETS[curStep];
-    // Advance timeline clock when playing, or finish a manual step jump transition smoothly
-    if (!reducedMotion && (playing || stepTransitionActive)) {
-      stepElapsed += rawDt * speed;
-      if (!playing && stepElapsed >= preset.moveDelay + preset.moveDur + 1.8) {
-        stepTransitionActive = false;
+    const shouldAdvance = !reducedMotion && (playing || jumpTransitionActive);
+
+    if (shouldAdvance) {
+      const scaledDt = rawDt * speed;
+      simElapsed += scaledDt;
+      if (playing) ambTime += scaledDt;
+      if (!playing && jumpTransitionActive && simElapsed >= preset.moveDelay + preset.moveDur) {
+        jumpTransitionActive = false;
+        // Ensure final screen state for the jumped step is cleanly drawn then frozen
+        renderInstantStepScreens(curStep);
       }
     }
 
-    // 1. Curved Cinematic Camera Motion (Bezier Position + Synchronized Target)
-    if (!userDragging && !manualHold && !reducedMotion) {
-      const moveT = Math.min(1, Math.max(0, (stepElapsed - preset.moveDelay) / preset.moveDur));
+    // 1. Synchronized Quadratic Bezier Camera & Target Motion
+    if (shouldAdvance && !userDragging && !manualHold) {
+      const moveT = Math.min(1, Math.max(0, (simElapsed - preset.moveDelay) / preset.moveDur));
       const e = EASE_IN_OUT(moveT);
       const inv = 1 - e;
-      // Quadratic Bezier: (1-e)^2 * P0 + 2(1-e)e * Pc + e^2 * P1
       camera.position.set(
         inv * inv * camFromPos.x + 2 * inv * e * camCtrlPos.x + e * e * camToPos.x,
         inv * inv * camFromPos.y + 2 * inv * e * camCtrlPos.y + e * e * camToPos.y,
         inv * inv * camFromPos.z + 2 * inv * e * camCtrlPos.z + e * e * camToPos.z
       );
       controls.target.set(
-        camFromTgt.x + (camToTgt.x - camFromTgt.x) * e,
-        camFromTgt.y + (camToTgt.y - camFromTgt.y) * e,
-        camFromTgt.z + (camToTgt.z - camFromTgt.z) * e
+        inv * inv * camFromTgt.x + 2 * inv * e * camCtrlTgt.x + e * e * camToTgt.x,
+        inv * inv * camFromTgt.y + 2 * inv * e * camCtrlTgt.y + e * e * camToTgt.y,
+        inv * inv * camFromTgt.z + 2 * inv * e * camCtrlTgt.z + e * e * camToTgt.z
       );
-      // Ultra-subtle cinematic breathing drift after settling (<0.4% amplitude)
-      if (moveT >= 1) {
-        const settleFade = Math.min(1, (stepElapsed - preset.moveDelay - preset.moveDur) * 0.8);
-        const drift = Math.sin(totalTime * 0.65) * 0.006 * settleFade;
+      if (playing && moveT >= 1) {
+        const settleFade = Math.min(1, (simElapsed - preset.moveDelay - preset.moveDur) * 0.8);
+        const drift = Math.sin(ambTime * 0.65) * 0.006 * settleFade;
         camera.position.x += drift;
         camera.position.y += drift * 0.35;
       }
     }
 
-    // 2. Lighting, Notebook Flip & Subtle Screen Luminance Breathing
-    if (!reducedMotion) {
-      const breathe = 1.0 + Math.sin(totalTime * 2.2) * 0.014;
+    // 2. Lighting, Notebook Flip & Screen Luminance (strictly frozen when paused)
+    if (shouldAdvance) {
+      const breathe = playing ? (1.0 + Math.sin(ambTime * 2.2) * 0.014) : 1.0;
       if (curStep === 0) {
-        const lp = EASE_IN_OUT(Math.min(1, stepElapsed / 1.5));
+        const lp = EASE_IN_OUT(Math.min(1, simElapsed / 1.5));
         applyLighting(0.9 + (preset.lamp - 0.9) * lp, 0.35 + (preset.scrEm - 0.35) * lp, preset.spill * (0.4 + 0.6 * lp), breathe);
-        const fp = EASE_IN_OUT(Math.min(1, Math.max(0, (stepElapsed - 0.55) / 0.95)));
+        const fp = EASE_IN_OUT(Math.min(1, Math.max(0, (simElapsed - 0.55) / 0.95)));
         flipPivot.rotation.z = Math.PI * fp;
       } else {
         flipPivot.rotation.z = Math.PI;
-        const lp = EASE_IN_OUT(Math.min(1, stepElapsed / 1.15));
+        const lp = EASE_IN_OUT(Math.min(1, simElapsed / 1.15));
         applyLighting(
           lampFrom + (preset.lamp - lampFrom) * lp,
           scrEmFrom + (preset.scrEm - scrEmFrom) * lp,
@@ -983,15 +1075,22 @@ export function initDeskReplay(containerEl, dayData, hooks = {}) {
         );
       }
 
-      // 3. Event-Driven Screen Animations (Real Data Only)
-      if (curStep === 1) {
-        const rawKp = EASE_OUT(Math.min(1, stepElapsed / 2.3));
+      // 3. Monotonic Event-Driven Screen Animations (Real Data Only, Forward-Only)
+      if (curStep === 0) {
+        const key = '0:pre';
+        if (key !== lastLeftKey) {
+          lastLeftKey = key;
+          drawLeftScreen(leftCtx, 640, 400, dayData, 'premarket', 0.0, 0.0, false);
+          leftTex.needsUpdate = true;
+        }
+      } else if (curStep === 1) {
+        const rawKp = EASE_OUT(Math.min(1, simElapsed / 2.2));
         const kp = rawKp >= 0.99 ? 1.0 : rawKp;
-        const pulse = kp < 1.0 ? 0.85 : Math.max(0, 1 - (stepElapsed - 2.3) * 0.9);
+        const pulse = kp < 1.0 ? 0.85 : Math.max(0, 1 - (simElapsed - 2.2) * 0.9);
         const key = `1:${kp.toFixed(2)}:${pulse.toFixed(2)}`;
         if (key !== lastLeftKey) {
           lastLeftKey = key;
-          drawLeftScreen(leftCtx, 640, 400, dayData, Math.max(0.12, kp), pulse, kp >= 0.95);
+          drawLeftScreen(leftCtx, 640, 400, dayData, 'open', kp, pulse, false);
           leftTex.needsUpdate = true;
         }
       } else {
@@ -999,15 +1098,15 @@ export function initDeskReplay(containerEl, dayData, hooks = {}) {
         const key = `s:${showSig ? 1 : 0}`;
         if (key !== lastLeftKey) {
           lastLeftKey = key;
-          drawLeftScreen(leftCtx, 640, 400, dayData, 1.0, 0.0, showSig);
+          drawLeftScreen(leftCtx, 640, 400, dayData, 'close', 1.0, 0.0, showSig);
           leftTex.needsUpdate = true;
         }
       }
 
       if (curStep === 4) {
-        const rawRp = EASE_OUT(Math.min(1, Math.max(0, (stepElapsed - 1.0) / 1.7)));
+        const rawRp = EASE_OUT(Math.min(1, Math.max(0, (simElapsed - 1.0) / 1.7)));
         const rp = rawRp >= 0.99 ? 1.0 : rawRp;
-        const badgeHi = Math.sin(Math.min(1, Math.max(0, (stepElapsed - 2.4) / 1.4)) * Math.PI) * 0.85;
+        const badgeHi = Math.sin(Math.min(1, Math.max(0, (simElapsed - 2.4) / 1.4)) * Math.PI) * 0.85;
         const key = `4:${rp.toFixed(3)}:${badgeHi.toFixed(2)}`;
         if (key !== lastRightKey) {
           lastRightKey = key;
@@ -1015,33 +1114,36 @@ export function initDeskReplay(containerEl, dayData, hooks = {}) {
           rightTex.needsUpdate = true;
         }
       } else {
-        const key = `r:1`;
+        // Steps 0..3 strictly hold prior-day settled equity (sp=0.0), never spoiling 16:30
+        const key = 'r:0';
         if (key !== lastRightKey) {
           lastRightKey = key;
-          drawRightScreen(rightCtx, 640, 400, dayData, 1.0, 0.0);
+          drawRightScreen(rightCtx, 640, 400, dayData, 0.0, 0.0);
           rightTex.needsUpdate = true;
         }
       }
 
-      // 4. Delicate Coffee Steam Wisps (billboarded softly toward camera)
-      for (let i = 0; i < steamWisps.length; i++) {
-        const s = steamWisps[i];
-        const cyc = (totalTime * 0.16 + s.phase) % 1.0;
-        s.mesh.position.y = 0.13 + cyc * 0.16;
-        s.mesh.position.x = Math.sin(totalTime * 0.9 + i * 2.1) * 0.012 * cyc;
-        s.mesh.scale.setScalar(0.65 + cyc * 0.7);
-        s.mesh.lookAt(camera.position);
-        s.mat.opacity = Math.sin(cyc * Math.PI) * 0.22;
+      // 4. Delicate Coffee Steam Wisps (strictly frozen when paused)
+      if (playing) {
+        for (let i = 0; i < steamWisps.length; i++) {
+          const s = steamWisps[i];
+          const cyc = (ambTime * 0.16 + s.phase) % 1.0;
+          s.mesh.position.y = 0.13 + cyc * 0.16;
+          s.mesh.position.x = Math.sin(ambTime * 0.9 + i * 2.1) * 0.012 * cyc;
+          s.mesh.scale.setScalar(0.65 + cyc * 0.7);
+          s.mesh.lookAt(camera.position);
+          s.mat.opacity = Math.sin(cyc * Math.PI) * 0.22;
+        }
       }
     }
 
     // 5. Auto-advance (stops cleanly at 16:30 settlement without looping)
-    if (playing && !reducedMotion && stepElapsed >= preset.stepDur) {
+    if (playing && !reducedMotion && simElapsed >= preset.stepDur) {
       if (curStep < 4) {
-        applyStep(curStep + 1);
+        applyStep(curStep + 1, false, false);
       } else {
         playing = false;
-        stepTransitionActive = false;
+        jumpTransitionActive = false;
         if (hooks.onPlayState) hooks.onPlayState(false);
       }
     }
@@ -1054,21 +1156,43 @@ export function initDeskReplay(containerEl, dayData, hooks = {}) {
   if (hooks.onReady) hooks.onReady();
 
   return {
-    jump: (i, instant = false) => applyStep(i, instant),
-    next: () => applyStep(Math.min(4, curStep + 1)),
-    prev: () => applyStep(Math.max(0, curStep - 1)),
+    jump: (i, instant = false) => applyStep(i, instant, true),
+    next: () => applyStep(Math.min(4, curStep + 1), false, true),
+    prev: () => applyStep(Math.max(0, curStep - 1), false, true),
+    getStep: () => curStep,
+    setReducedMotion: (v) => {
+      reducedMotion = !!v;
+      if (reducedMotion) {
+        playing = false;
+        jumpTransitionActive = false;
+        for (let i = 0; i < steamWisps.length; i++) steamWisps[i].mat.opacity = 0.0;
+      }
+    },
     setPlaying: (v) => {
       const wantPlay = !!v;
       if (wantPlay === playing) return;
       playing = wantPlay;
       if (playing) {
-        manualHold = false;
-        if (curStep === 4 && stepElapsed >= CAM_PRESETS[4].stepDur - 0.1) {
-          applyStep(0);
+        jumpTransitionActive = false;
+        if (curStep === 4 && simElapsed >= CAM_PRESETS[4].stepDur - 0.1) {
+          applyStep(0, false, false);
         } else {
-          // Resume smoothly from current pause position without resetting stepElapsed
+          // Seamless handoff from manual OrbitControls pose without snapping back
+          if (resumeBlendFromManual || manualHold) {
+            manualHold = false;
+            resumeBlendFromManual = false;
+            const p = CAM_PRESETS[curStep];
+            camFromPos.copy(camera.position);
+            camFromTgt.copy(controls.target);
+            camToPos.set(...p.pos);
+            camToTgt.set(...p.target);
+            buildBezierPaths(camFromPos, camToPos, camFromTgt, camToTgt, p.arcLift * 0.5, p.arcSide * 0.5);
+            simElapsed = Math.min(simElapsed, p.moveDelay);
+          }
           lastNow = performance.now();
         }
+      } else {
+        jumpTransitionActive = false;
       }
       if (hooks.onPlayState) hooks.onPlayState(playing);
     },
