@@ -135,6 +135,78 @@ th { color: var(--muted); font-weight: 500; white-space: nowrap; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; animation: none !important; }
 }
+
+/* === 9:16 Vertical Reels Motion Graphics Mode (?mode=reel) === */
+.reel-only { display: none; }
+body.reel-mode .reel-only { display: block; }
+body.reel-mode .desk-only { display: none !important; }
+body.reel-mode .wrap { max-width: 560px; padding: 12px 14px 28px; display: flex; flex-direction: column; align-items: center; }
+body.reel-mode .stage-grid { display: flex; justify-content: center; width: 100%; }
+body.reel-mode .info-panel { display: none; }
+body.reel-mode .canvas-card {
+  width: min(100%, calc(min(78vh, 740px) * 9 / 16));
+  aspect-ratio: 9 / 16;
+  min-height: 0;
+  height: auto;
+  background: #07090e;
+  border: 1px solid rgba(56, 210, 226, 0.24);
+  border-radius: 16px;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.72), inset 0 0 0 1px rgba(255, 255, 255, 0.04);
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  overflow: hidden;
+}
+body.reel-mode #deskCanvas { position: absolute; inset: 0; z-index: 1; }
+body.reel-mode .drag-hint { bottom: 196px; right: 10px; z-index: 4; font-size: 10px; opacity: 0.65; }
+body.reel-mode .ctrl-bar { width: min(100%, calc(min(78vh, 740px) * 9 / 16)); padding: 10px 12px; gap: 10px; margin-top: 10px; }
+body.reel-mode .timeline { min-width: 170px; }
+
+.reel-hud-top {
+  position: relative; z-index: 3; pointer-events: none;
+  padding: 12px 14px 10px;
+  background: linear-gradient(180deg, rgba(7,9,14,0.92) 0%, rgba(7,9,14,0.68) 72%, rgba(7,9,14,0) 100%);
+}
+.reel-kicker-row { display: flex; justify-content: space-between; align-items: center; font-family: "JetBrains Mono", monospace; font-size: 10px; color: #7e92a8; letter-spacing: 0.06em; }
+.reel-live-dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: #38d2e2; margin-right: 5px; box-shadow: 0 0 8px #38d2e2; }
+.reel-phase-pill { color: #e2be68; border: 1px solid rgba(226,190,104,0.35); background: rgba(226,190,104,0.1); padding: 1px 7px; border-radius: 4px; font-weight: 700; }
+.reel-kpi-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px; }
+.reel-kpi {
+  background: rgba(13, 17, 24, 0.72); border: 1px solid rgba(255,255,255,0.08);
+  border-radius: 8px; padding: 7px 9px; backdrop-filter: blur(6px);
+}
+.reel-kpi-lbl { font-size: 10px; color: #8c96a6; display: flex; justify-content: space-between; }
+.reel-kpi-val { font-family: "JetBrains Mono", monospace; font-size: 17px; font-weight: 700; margin-top: 2px; color: #ececed; }
+.reel-kpi-val.gold { color: #e2be68; }
+.reel-kpi-sub { font-family: "JetBrains Mono", monospace; font-size: 10.5px; margin-top: 1px; }
+
+.reel-hud-bot {
+  position: relative; z-index: 3; margin-top: auto; pointer-events: none;
+  padding: 12px 12px 12px;
+  background: linear-gradient(0deg, rgba(7,9,14,0.96) 0%, rgba(7,9,14,0.82) 78%, rgba(7,9,14,0) 100%);
+  display: flex; flex-direction: column; gap: 8px;
+}
+.reel-spark-wrap {
+  border: 1px solid rgba(56,210,226,0.22); border-radius: 8px; overflow: hidden;
+  background: rgba(11,14,20,0.85);
+}
+#reelSparkCanvas { display: block; width: 100%; height: 68px; }
+.reel-signal-bar {
+  display: flex; justify-content: space-between; align-items: center; gap: 8px;
+  font-size: 11px; padding: 5px 9px; border-radius: 6px;
+  background: rgba(226,190,104,0.10); border: 1px solid rgba(226,190,104,0.28);
+  color: #e8cf8a; font-weight: 500;
+}
+.reel-feed {
+  background: rgba(13, 17, 24, 0.78); border: 1px solid rgba(255,255,255,0.08);
+  border-radius: 8px; padding: 7px 9px; font-size: 11px; color: #c7ccd4;
+  max-height: 78px; overflow: hidden;
+  transition: opacity .22s cubic-bezier(0.22,1,0.36,1), transform .22s cubic-bezier(0.22,1,0.36,1);
+}
+.reel-feed.pulse { opacity: 0.25; transform: translateY(4px); }
+.reel-feed table { font-size: 10.5px; }
+.reel-feed th, .reel-feed td { padding: 3px 4px; }
+.reel-feed .step-list { font-size: 11px; gap: 4px; }
 </style>
 </head>
 <body>
@@ -146,6 +218,7 @@ th { color: var(--muted); font-weight: 500; white-space: nowrap; }
       <span id="subLine" class="brand-sub">12/7 無有效掛單、全日空手、收盤淨值 NT$ 5,587</span>
     </div>
     <div class="top-actions">
+      <a id="modeSwitchLink" class="btn-outline" href="?mode=reel">Reels 動效</a>
       <select id="dateSel" class="date-sel" aria-label="切換日期"></select>
       <a id="reviewTopLink" class="btn-outline" href="2026-12-07_review.html">看復盤</a>
     </div>
@@ -157,6 +230,38 @@ th { color: var(--muted); font-weight: 500; white-space: nowrap; }
     <div class="canvas-card">
       <div id="placeholder" class="canvas-placeholder">載入深夜交易桌模型中…</div>
       <div id="deskCanvas"></div>
+
+      <!-- 9:16 Reels Telemetry HUD Overlays (visible ONLY in ?mode=reel) -->
+      <div class="reel-hud-top reel-only">
+        <div class="reel-kicker-row">
+          <span><span class="reel-live-dot"></span>TW PAPER // SURFACE ENGINE</span>
+          <span id="reelPhasePill" class="reel-phase-pill">08:30・盤前</span>
+        </div>
+        <div class="reel-kpi-grid">
+          <div class="reel-kpi">
+            <div class="reel-kpi-lbl"><span id="reelCodeLbl">0050</span><span id="reelPxTag">盤前</span></div>
+            <div id="reelPxVal" class="reel-kpi-val">—</div>
+            <div id="reelPxChg" class="reel-kpi-sub muted">—</div>
+          </div>
+          <div class="reel-kpi">
+            <div class="reel-kpi-lbl"><span>帳戶淨值</span><span id="reelStatusTag">待結算</span></div>
+            <div id="reelEqVal" class="reel-kpi-val gold">—</div>
+            <div id="reelEqRet" class="reel-kpi-sub muted">—</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="reel-hud-bot reel-only">
+        <div class="reel-spark-wrap">
+          <canvas id="reelSparkCanvas" width="380" height="76"></canvas>
+        </div>
+        <div class="reel-signal-bar">
+          <span id="reelSignalTxt">盤前風控檢查</span>
+          <span id="reelDateBadge" class="mono">2026-12-07</span>
+        </div>
+        <div id="reelFeed" class="reel-feed"></div>
+      </div>
+
       <div class="drag-hint">拖曳可微調視角</div>
     </div>
 
@@ -203,6 +308,7 @@ let curDate = '2026-12-07';
 if (!DAYS[curDate] && dateKeys.length) curDate = dateKeys[0];
 
 const dateSel = document.getElementById('dateSel');
+const modeSwitchLink = document.getElementById('modeSwitchLink');
 const subLine = document.getElementById('subLine');
 const reviewTopLink = document.getElementById('reviewTopLink');
 const reviewFootLink = document.getElementById('reviewFootLink');
@@ -214,6 +320,55 @@ const playLbl = document.getElementById('playLbl');
 const spdLbl = document.getElementById('spdLbl');
 const canvasEl = document.getElementById('deskCanvas');
 const placeholderEl = document.getElementById('placeholder');
+
+const isReelMode = new URLSearchParams(window.location.search).get('mode') === 'reel';
+if (isReelMode) {
+  document.body.classList.add('reel-mode');
+  placeholderEl.textContent = '載入 9:16 3D 曲面粒子引擎中…';
+  if (modeSwitchLink) { modeSwitchLink.textContent = '交易桌'; modeSwitchLink.href = '?'; }
+} else {
+  if (modeSwitchLink) { modeSwitchLink.textContent = 'Reels 動效'; modeSwitchLink.href = '?mode=reel'; }
+}
+
+const reelPhasePill = document.getElementById('reelPhasePill');
+const reelCodeLbl = document.getElementById('reelCodeLbl');
+const reelPxTag = document.getElementById('reelPxTag');
+const reelPxVal = document.getElementById('reelPxVal');
+const reelPxChg = document.getElementById('reelPxChg');
+const reelStatusTag = document.getElementById('reelStatusTag');
+const reelEqVal = document.getElementById('reelEqVal');
+const reelEqRet = document.getElementById('reelEqRet');
+const reelSignalTxt = document.getElementById('reelSignalTxt');
+const reelDateBadge = document.getElementById('reelDateBadge');
+const reelFeed = document.getElementById('reelFeed');
+const reelSparkCanvas = document.getElementById('reelSparkCanvas');
+
+function updateReelHudDom(metrics, stepIdx) {
+  if (!isReelMode || !metrics) return;
+  const st = (DAYS[curDate] && DAYS[curDate].steps[stepIdx]) || {};
+  if (reelPhasePill) reelPhasePill.textContent = st.label || '';
+  if (reelCodeLbl) reelCodeLbl.textContent = `${metrics.code} ${metrics.name.slice(0, 4)}`;
+  if (reelPxTag) reelPxTag.textContent = metrics.pxTag;
+  if (reelPxVal) reelPxVal.textContent = metrics.dispPx != null ? metrics.dispPx.toFixed(2) : '—';
+  if (reelPxChg) {
+    if (stepIdx === 0) {
+      reelPxChg.textContent = '前收參考';
+      reelPxChg.className = 'reel-kpi-sub muted';
+    } else {
+      const s = `${metrics.dispChg >= 0 ? '+' : ''}${metrics.dispChg.toFixed(2)}%`;
+      reelPxChg.textContent = s;
+      reelPxChg.className = 'reel-kpi-sub ' + (metrics.dispChg > 0 ? 'up' : metrics.dispChg < 0 ? 'down' : 'muted');
+    }
+  }
+  if (reelStatusTag) reelStatusTag.textContent = metrics.statusText;
+  if (reelEqVal) reelEqVal.textContent = `NT$ ${Number(metrics.dispEq || 0).toLocaleString('en-US')}`;
+  if (reelEqRet) {
+    reelEqRet.textContent = `${metrics.dispRet >= 0 ? '+' : ''}${metrics.dispRet.toFixed(2)}%`;
+    reelEqRet.className = 'reel-kpi-sub ' + (metrics.dispRet > 0 ? 'up' : metrics.dispRet < 0 ? 'down' : 'muted');
+  }
+  if (reelSignalTxt) reelSignalTxt.textContent = metrics.signalText;
+  if (reelDateBadge) reelDateBadge.textContent = curDate;
+}
 
 dateKeys.forEach((d) => {
   const opt = document.createElement('option');
@@ -257,19 +412,46 @@ function renderPanelStep(day, idx, instant = false) {
       stepBody.classList.remove('fade');
     }, 110);
   }
+  if (isReelMode && reelFeed) {
+    if (instant || reduceMotionMQ.matches) {
+      reelFeed.innerHTML = st.html;
+      reelFeed.classList.remove('pulse');
+    } else {
+      reelFeed.classList.add('pulse');
+      setTimeout(() => {
+        reelFeed.innerHTML = st.html;
+        reelFeed.classList.remove('pulse');
+      }, 110);
+    }
+  }
   timelineEl.querySelectorAll('.tl-node').forEach((n, i) => n.classList.toggle('active', i === idx));
 }
 
 let day = DAYS[curDate];
 let speed = 1;
-const ctrl = initDeskReplay(canvasEl, day, {
-  onReady: () => {
-    canvasEl.classList.add('ready');
-    placeholderEl.classList.add('hide');
-  },
-  onStep: (i) => renderPanelStep(DAYS[curDate], i),
-  onPlayState: (p) => setPlayBtnUI(p),
-});
+let ctrl;
+if (isReelMode) {
+  const { initReelReplay } = await import('./reel_scene.js');
+  ctrl = initReelReplay(canvasEl, day, {
+    sparkCanvas: reelSparkCanvas,
+    onReady: () => {
+      canvasEl.classList.add('ready');
+      placeholderEl.classList.add('hide');
+    },
+    onStep: (i) => renderPanelStep(DAYS[curDate], i),
+    onHudUpdate: (metrics, i) => updateReelHudDom(metrics, i),
+    onPlayState: (p) => setPlayBtnUI(p),
+  });
+} else {
+  ctrl = initDeskReplay(canvasEl, day, {
+    onReady: () => {
+      canvasEl.classList.add('ready');
+      placeholderEl.classList.add('hide');
+    },
+    onStep: (i) => renderPanelStep(DAYS[curDate], i),
+    onPlayState: (p) => setPlayBtnUI(p),
+  });
+}
 
 function syncDayChrome(dKey) {
   curDate = dKey;

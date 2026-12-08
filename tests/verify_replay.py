@@ -69,6 +69,16 @@ class VerifyDeskReplayRepo(unittest.TestCase):
         self.assertIn("let curStep = 0;", self.js_text)
         self.assertNotIn("ctrl.jump(4, true);", self.html_text)
 
+    def test_6_reel_mode_surface_particles_and_9_16_layout(self) -> None:
+        reel_js = (ROOT / "reel_scene.js").read_text(encoding="utf-8")
+        self.assertIn("mode=reel", self.html_text)
+        self.assertIn("aspect-ratio: 9 / 16;", self.html_text)
+        self.assertIn("import('./reel_scene.js')", self.html_text)
+        self.assertIn("updateSurface(simTime, curStep);", reel_js)
+        self.assertIn("updateParticles(simTime);", reel_js)
+        self.assertIn("if (playing) simTime += dt;", reel_js)
+        self.assertIn("window.__REEL_DEBUG__", reel_js)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
