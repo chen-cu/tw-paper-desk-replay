@@ -69,16 +69,65 @@ class VerifyDeskReplayRepo(unittest.TestCase):
         self.assertIn("let curStep = 0;", self.js_text)
         self.assertNotIn("ctrl.jump(4, true);", self.html_text)
 
-    def test_6_reel_mode_surface_particles_and_9_16_layout(self) -> None:
-        reel_js = (ROOT / "reel_scene.js").read_text(encoding="utf-8")
-        self.assertIn("mode=reel", self.html_text)
+    def test_6_world_mode_layout_clock_and_pause(self) -> None:
+        world_js = (ROOT / "world_scene.js").read_text(encoding="utf-8")
         self.assertIn("aspect-ratio: 9 / 16;", self.html_text)
-        self.assertIn("import('./reel_scene.js')", self.html_text)
-        self.assertIn("updateSurface(simTime, curStep);", reel_js)
-        self.assertIn("updateParticles(simTime);", reel_js)
-        self.assertIn("if (playing) simTime += dt;", reel_js)
-        self.assertIn("window.__REEL_DEBUG__", reel_js)
+        self.assertIn("import('./world_scene.js')", self.html_text)
+        self.assertIn("urlQ.get('mode') === 'reel'", self.html_text)
+        # 單一時鐘：只有播放中才推進，暫停即凍結
+        self.assertIn("if (!reducedMotion && playing) {", world_js)
+        self.assertIn("stepElapsed += dt; simTime += dt;", world_js)
+        self.assertIn("window.__REEL_DEBUG__", world_js)
+        # 連續鏡頭路徑（Catmull-Rom 關鍵影格 + roll）
+        self.assertIn("const CAM_KEYS = [", world_js)
+        self.assertIn("applyAxisAngle(_fwd, roll)", world_js)
 
+    def test_7_world_data_panels_are_real_and_decor_is_labeled(self) -> None:
+        reel_js = (ROOT / "reel_scene.js").read_text(encoding="utf-8")
+        world_js = (ROOT / "world_scene.js").read_text(encoding="utf-8")
+        self.assertIn("computeMa20Series", reel_js)
+        self.assertIn("activateChart(curStep);", world_js)
+        self.assertIn("function buildAllCharts()", world_js)
+        self.assertIn("成交量（張）", world_js)
+        self.assertIn("const showToday = stepIdx >= 3 && m.todayCandle;", world_js)
+        self.assertIn("核心雕塑・視覺效果", world_js)
+        self.assertIn("漲跌軌道環・每根 = 1 交易日", world_js)
+        # 開盤觀察清單 09:00 才出現（minStep: 1）
+        self.assertIn("`開盤觀察清單・${m0.code} 跳空 ${pctTxt(gap0)}`, '元', accent(1)", world_js)
+        self.assertIn("minStep: 1", world_js)
+        # MA20 計算與資料檔內 ma20 一致
+        for mdate, entry in self.days.items():
+            ls = entry["left_screen"]
+            closes = [float(b["close"]) for b in ls["candles"] if str(b["time"]) <= mdate]
+            if len(closes) >= 20 and ls.get("ma20") is not None:
+                self.assertAlmostEqual(sum(closes[-20:]) / 20, float(ls["ma20"]), places=1, msg=mdate)
+
+    def test_8_phase2_rhythm_framing_and_no_leak(self) -> None:
+        world_js = (ROOT / "world_scene.js").read_text(encoding="utf-8")
+        # 節奏：劇本時間由速度曲線換算，換幕前後速度連續；金色結尾停留最長
+        self.assertIn("function scriptTime(step, e)", world_js)
+        m = re.search(r"export const STEP_DUR = \[([^\]]+)\]", world_js)
+        self.assertTrue(m)
+        durs = [float(x) for x in m.group(1).split(",")]
+        self.assertEqual(len(durs), 5)
+        self.assertEqual(max(durs), durs[4])
+        # 構圖：重要面板以停留鏡位擺放（安全框）
+        self.assertIn("function poseRelative(", world_js)
+        # 圖表 HUD：用途、單位、資料來源
+        self.assertIn("資料來源：Yahoo Finance 日線", world_js)
+        self.assertIn("MA20 = 近 20 日收盤均價", world_js)
+        # 裝飾標示
+        self.assertIn("背景網格・視覺效果（非行情）", world_js)
+        # 不洩漏：11:00 面板只用開盤已知資訊；收盤面板 13:30 才出現；成果面板 16:30 才出現
+        risk = world_js[world_js.index("// 7) 11:00 盤中風控"):world_js.index("// 8) 13:30 收盤")]
+        self.assertNotIn("st.price", risk)
+        self.assertNotIn("change_pct", risk)
+        self.assertNotIn("steps[2]", risk)
+        self.assertIn("minStep: 2, maxStep: 2", risk)
+        close = world_js[world_js.index("// 8) 13:30 收盤"):world_js.index("// 9) 16:30 結算成果")]
+        self.assertIn("minStep: 3, maxStep: 3", close)
+        result = world_js[world_js.index("// 9) 16:30 結算成果"):]
+        self.assertEqual(result.count("minStep: 4, maxStep: 4"), 2)
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
